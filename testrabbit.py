@@ -7,7 +7,7 @@ import pika
 import pika.exceptions
 
 # RabbitMQ connection details
-rabbitmq_address = "amqp://guest:guest@localhost:5672/"
+rabbitmq_address = "Enter your address"
 
 def generate_random_string(length=8):
     """Generate a random string of given length."""
