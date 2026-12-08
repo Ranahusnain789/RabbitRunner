@@ -1,31 +1,19 @@
-    import sqlite3
+"""Deletes every local database (accounts, movements, meetings, reports) so the game starts fresh.
 
-    def reset_users_db():
-        conn = sqlite3.connect('users.db')
-        cursor = conn.cursor()
-        cursor.execute('DROP TABLE IF EXISTS users')
-        cursor.execute('''
-            CREATE TABLE users (
-                username TEXT PRIMARY KEY,
-                password TEXT NOT NULL,
-                location TEXT,
-                is_admin BOOLEAN NOT NULL CHECK (is_admin IN (0, 1))
-            )
-        ''')
-        conn.commit()
-        conn.close()
-        print("users.db has been reset.")
+Stop the services first. RabbitMQ queues are not touched; purge them from the RabbitMQ management page if needed.
+"""
+import glob
+import os
 
-    def reset_user_mapping_db():
-        conn = sqlite3.connect('user_mapping.db')
-        cursor = conn.cursor()
-        cursor.execute('DROP TABLE IF EXISTS mapping')
-        cursor.execute('''
-            CREATE TABLE mapping (
-                user_id TEXT PRIMARY KEY,
-                mapped_data TEXT
-            )
-        ''')
-        conn.commit()
-        conn.close()
-        print("user_mapping.db has been reset.")
+from common import DATA_DIR
+
+
+def main():
+    removed = [path for path in glob.glob(os.path.join(DATA_DIR, '*.db'))]
+    for path in removed:
+        os.remove(path)
+    print(f'Removed {len(removed)} database file(s) from {DATA_DIR}.' if removed else 'Nothing to remove.')
+
+
+if __name__ == '__main__':
+    main()

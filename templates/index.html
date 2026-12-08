@@ -3,313 +3,201 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Movement and User Authentication System</title>
+    <title>RabbitRunner</title>
     <style>
-        /* Styling for layout */
-        body {
-            font-family: Arial, sans-serif;
-            margin: 0;
-            padding: 0;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            background-color: #f3f3f3;
-        }
-        h1 {
-            margin-top: 20px;
-        }
-        #tabs {
-            display: flex;
-            gap: 10px;
-            margin: 20px 0;
-        }
-        #tabs button {
-            padding: 10px 20px;
-            cursor: pointer;
-            background-color: #ddd;
-            border: none;
-            border-radius: 5px;
-        }
-        .tab-content {
-            display: none;
-            padding: 20px;
-            border: 1px solid #ccc;
-            border-radius: 5px;
-            background-color: #fff;
-            width: 80%;
-        }
-        .active {
-            display: block;
-        }
-        #hero-frame {
-            display: flex;
-            gap: 20px;
-        }
-        #grid-frame, #clock-frame {
-            border: 2px solid #000;
-            background-color: #fff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-        }
-        #grid-frame {
-            width: 400px;
-            height: 400px;
-            display: grid;
-            grid-template-columns: repeat(10, 1fr);
-            grid-template-rows: repeat(10, 1fr);
-        }
-        #clock-frame {
-            width: 200px;
-            height: 400px;
-            font-size: 1.2rem;
-        }
-        .grid-cell {
-            border: 1px solid #ccc;
-            width: 100%;
-            height: 100%;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .user { background-color: lightgreen; }
-        .obstacle { background-color: darkgray; }
+        :root { --ink:#1d2330; --soft:#5b6476; --line:#d9dee7; --bg:#f4f6fa; --accent:#ff6600; --me:#2f6fed; --other:#13a36e; }
+        * { box-sizing: border-box; }
+        body { margin: 0; font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+        header { padding: 18px 24px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+        header h1 { margin: 0; font-size: 20px; }
+        header .who { margin-left: auto; color: var(--soft); }
+        main { max-width: 1000px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: auto 1fr; gap: 24px; }
+        .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+        .card h2 { margin: 0 0 12px; font-size: 16px; }
+        #board { display: grid; gap: 2px; background: var(--line); padding: 2px; border-radius: 6px; }
+        .cell { width: 40px; height: 40px; background: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 600; overflow: hidden; }
+        .cell.wall { background: #3b4252; }
+        .cell.house { background: #c9a36b; }
+        .cell.player { background: var(--other); color: #fff; }
+        .cell.me { background: var(--me); color: #fff; }
+        .cell.together { background: var(--accent); color: #fff; }
+        .controls { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; margin-top: 14px; justify-content: center; }
+        button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+        button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+        button:disabled { opacity: .45; cursor: default; }
+        .controls button { padding: 8px 0; }
+        form { display: grid; gap: 8px; margin-bottom: 16px; }
+        input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+        .msg { min-height: 1.5em; color: var(--soft); margin: 0; }
+        .msg.error { color: #b42318; }
+        .stat { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 6px 0; }
+        #alerts li { color: var(--accent); }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+        .legend span { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 13px; color: var(--soft); }
+        .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+        .hidden { display: none; }
+        @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
+<header>
+    <h1>RabbitRunner</h1>
+    <span>Turn <strong id="turn">0</strong></span>
+    <span class="who" id="who">Not signed in</span>
+    <button id="logout" class="hidden">Sign out</button>
+</header>
 
-    <h1>Movement and User Authentication System</h1>
+<main>
+    <section class="card">
+        <h2>Map</h2>
+        <div id="board" aria-label="Game board"></div>
+        <div class="legend" style="margin-top:10px">
+            <span><i style="background:var(--me)"></i>You</span>
+            <span><i style="background:var(--other)"></i>Other players</span>
+            <span><i style="background:var(--accent)"></i>Players together</span>
+            <span><i style="background:#c9a36b"></i>House</span>
+        </div>
+        <div class="controls" id="controls">
+            <span></span><button data-dir="N" aria-label="Move up">↑</button><span></span>
+            <button data-dir="W" aria-label="Move left">←</button><span></span><button data-dir="E" aria-label="Move right">→</button>
+            <span></span><button data-dir="S" aria-label="Move down">↓</button><span></span>
+        </div>
+        <p class="msg" style="text-align:center">Use the buttons or your arrow keys.</p>
+    </section>
 
-    <div id="tabs">
-        <button onclick="showTab('login')">Login</button>
-        <button onclick="showTab('register')">Register</button>
-        <button onclick="showTab('movement')">Movement System</button>
-        <button onclick="showTab('reports')">Reports</button>
-    </div>
+    <section>
+        <div class="card" id="account">
+            <h2>Sign in</h2>
+            <form id="login-form">
+                <input id="username" autocomplete="username" placeholder="Username" required>
+                <input id="password" type="password" autocomplete="current-password" placeholder="Password" required>
+                <div style="display:flex;gap:8px">
+                    <button class="primary" type="submit">Sign in</button>
+                    <button type="button" id="register">Register</button>
+                </div>
+            </form>
+            <p class="msg" id="account-msg"></p>
+        </div>
 
-    <!-- Login Tab -->
-    <div id="login" class="tab-content">
-        <h2>Login</h2>
-        <form id="login-form" onsubmit="handleLogin(event)">
-            <label for="login-username">Username:</label>
-            <input type="text" id="login-username" required><br>
-            <label for="login-password">Password:</label>
-            <input type="password" id="login-password" required><br>
-            <button type="submit">Login</button>
-        </form>
-        <p id="login-confirmation" style="color: green;"></p>
-    </div>
+        <div class="card" style="margin-top:16px">
+            <h2>Meetings</h2>
+            <ul id="alerts"><li style="color:var(--soft)">When two players land on the same square, it shows here.</li></ul>
+        </div>
 
-    <!-- Register Tab -->
-    <div id="register" class="tab-content">
-        <h2>Register</h2>
-        <form id="register-form" onsubmit="handleRegister(event)">
-            <label for="register-username">Username:</label>
-            <input type="text" id="register-username" required><br>
-            <label for="register-password">Password:</label>
-            <input type="password" id="register-password" required><br>
-            <button type="submit">Register</button>
-        </form>
-        <p id="register-confirmation" style="color: green;"></p>
-    </div>
-
-    <!-- Movement Tab -->
-    <div id="movement" class="tab-content">
-        <h2>Movement System</h2>
-        <div id="hero-frame">
-            <div id="grid-frame"></div>
-            <div id="clock-frame">
-                <span>Clock: <span id="clock">00:00</span></span><br>
-                <span>Current Position: <span id="current-position">(0, 0)</span></span>
-                <h3>Next Moves:</h3>
-                <ul id="move-queue"></ul>
-                <p id="intersection-alert" style="color: red;"></p>
+        <div class="card" style="margin-top:16px">
+            <h2>Your reports</h2>
+            <div style="display:flex;gap:8px;margin-bottom:10px">
+                <button id="history-btn">Movement history</button>
+                <button id="meetings-btn">Meetings log</button>
             </div>
+            <div id="report"></div>
         </div>
-        
-        <!-- Movement Controls -->
-        <div id="movement-controls" class="sub-tab-content">
-            <h3>Manual Movement Controls</h3>
-            <button onclick="addMove('N')">Up</button>
-            <button onclick="addMove('S')">Down</button>
-            <button onclick="addMove('E')">Right</button>
-            <button onclick="addMove('W')">Left</button>
-        </div>
-    </div>
+    </section>
+</main>
 
-    <!-- Reports Tab -->
-    <div id="reports" class="tab-content">
-        <h2>Reports</h2>
-        <button id="movementHistoryBtn" onclick="fetchMovementHistory()">Movement History</button>
-        <button onclick="fetchIntersectionLog()">Intersection Log</button>
-        <div id="report-output"></div>
-    </div>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+<script>
+    let me = null;
+    const $ = (id) => document.getElementById(id);
 
-    <script>
-        let currentUser = null;
-        let moveQueue = [];
-        let currentPosition = { x: 0, y: 0 };
-        let clockInterval = null;
+    function say(text, error = false) {
+        $('account-msg').textContent = text;
+        $('account-msg').classList.toggle('error', error);
+    }
 
-        // Start clock update every second
-        function startClock() {
-            let seconds = 0;
-            clockInterval = setInterval(() => {
-                seconds++;
-                const minutes = Math.floor(seconds / 60);
-                const displaySeconds = String(seconds % 60).padStart(2, '0');
-                document.getElementById('clock').textContent = `${minutes}:${displaySeconds}`;
-            }, 1000);
-        }
+    async function api(url, body) {
+        const res = await fetch(url, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, data };
+    }
 
-        function showTab(tabName) {
-            document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
-            document.getElementById(tabName).classList.add('active');
-        }
+    function setUser(name) {
+        me = name;
+        $('who').textContent = name ? `Signed in as ${name}` : 'Not signed in';
+        $('logout').classList.toggle('hidden', !name);
+        $('account').classList.toggle('hidden', !!name);
+        document.querySelectorAll('#controls button').forEach((b) => (b.disabled = !name));
+    }
 
-        async function handleLogin(event) {
-            event.preventDefault();
-            const username = document.getElementById('login-username').value;
-            const password = document.getElementById('login-password').value;
-
-            const response = await fetch('/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password })
-            });
-
-            document.getElementById('login-confirmation').textContent = response.ok 
-                ? "Login successful!" : "Login failed!";
-            if (response.ok) {
-                currentUser = username;
-                startClock(); // Start the clock upon successful login
-                updateButtonState(); // Check button states after login
+    function drawBoard(board) {
+        const el = $('board');
+        el.style.gridTemplateColumns = `repeat(${board[0].length}, 40px)`;
+        el.replaceChildren();
+        board.forEach((row, y) => row.forEach((cell, x) => {
+            const div = document.createElement('div');
+            div.className = 'cell';
+            if (cell.type === '/') div.classList.add('wall');
+            else if (cell.type === 'H') div.classList.add('house');
+            if (cell.players.length) {
+                div.classList.add(cell.players.length > 1 ? 'together' : (cell.players.includes(me) ? 'me' : 'player'));
+                div.textContent = cell.players.length > 1 ? cell.players.length : cell.players[0].slice(0, 4);
+                div.title = cell.players.join(', ') + ` (${x},${y})`;
             }
-        }
+            el.appendChild(div);
+        }));
+    }
 
-        async function handleRegister(event) {
-            event.preventDefault();
-            const username = document.getElementById('register-username').value;
-            const password = document.getElementById('register-password').value;
+    function table(headers, rows) {
+        const t = document.createElement('table');
+        const head = t.createTHead().insertRow();
+        headers.forEach((h) => { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
+        const body = t.createTBody();
+        rows.forEach((r) => { const tr = body.insertRow(); r.forEach((v) => { tr.insertCell().textContent = v ?? ''; }); });
+        return t;
+    }
 
-            const response = await fetch('/register', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password })
-            });
+    async function showReport(kind) {
+        if (!me) return say('Sign in to see your reports.', true);
+        const { ok, data } = await api(kind === 'history' ? `/history/${encodeURIComponent(me)}` : `/intersections/${encodeURIComponent(me)}`);
+        const out = $('report');
+        if (!ok) { out.textContent = data.error || 'Could not load the report.'; return; }
+        const when = (s) => (s ? new Date(s * 1000).toLocaleTimeString() : '');
+        out.replaceChildren(kind === 'history'
+            ? table(['Turn', 'Square', 'Time'], data.movements.map((m) => [m.turn, m.location, when(m.at)]))
+            : table(['Turn', 'Met', 'Square', 'Time'], data.intersections.map((m) => [m.turn, m.with, m.location, when(m.at)])));
+        if (!out.querySelector('tbody').rows.length) out.textContent = 'Nothing yet.';
+    }
 
-            document.getElementById('register-confirmation').textContent = response.ok 
-                ? "Registration successful!" : "Registration failed!";
-        }
+    async function move(dir) {
+        if (!me) return;
+        const { ok, data } = await api('/move', { direction: dir });
+        if (!ok) say(data.error || 'Move failed.', true);
+    }
 
-        function addMove(direction) {
-            // Allow movement even if we have recorded 10 moves
-            moveQueue.push(direction);
-            if (moveQueue.length > 10) {
-                moveQueue.shift(); // Remove the oldest move if there are more than 10
-            }
+    $('login-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const { ok, data } = await api('/login', { username: $('username').value, password: $('password').value });
+        ok ? (setUser(data.username), say('')) : say(data.error || 'Sign-in failed.', true);
+    });
+    $('register').addEventListener('click', async () => {
+        const { ok, data } = await api('/register', { username: $('username').value, password: $('password').value });
+        say(ok ? data.message : (data.error || 'Registration failed.'), !ok);
+    });
+    $('logout').addEventListener('click', async () => { await api('/logout', {}); setUser(null); $('report').replaceChildren(); });
+    $('history-btn').addEventListener('click', () => showReport('history'));
+    $('meetings-btn').addEventListener('click', () => showReport('meetings'));
+    document.querySelectorAll('#controls button').forEach((b) => b.addEventListener('click', () => move(b.dataset.dir)));
+    document.addEventListener('keydown', (e) => {
+        const dir = { ArrowUp: 'N', ArrowDown: 'S', ArrowLeft: 'W', ArrowRight: 'E' }[e.key];
+        if (dir && me && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); move(dir); }
+    });
 
-            updateMoveQueueDisplay();
-            moveUser(direction);
-        }
+    const socket = io();
+    socket.on('turn_update', (m) => { $('turn').textContent = m.turn; });
+    socket.on('board_update', (m) => drawBoard(m.board));
+    socket.on('intersection', (m) => {
+        const li = document.createElement('li');
+        li.textContent = `Turn ${m.turn}: ${m.users.join(' and ')} met at ${m.location}`;
+        const list = $('alerts');
+        if (list.firstElementChild && !list.firstElementChild.style.color) list.prepend(li); else list.replaceChildren(li);
+    });
 
-        function moveUser(direction) {
-            // Calculate new position based on direction
-            switch (direction) {
-                case 'N':
-                    if (currentPosition.y > 0) currentPosition.y--;
-                    break;
-                case 'S':
-                    if (currentPosition.y < 9) currentPosition.y++;
-                    break;
-                case 'E':
-                    if (currentPosition.x < 9) currentPosition.x++;
-                    break;
-                case 'W':
-                    if (currentPosition.x > 0) currentPosition.x--;
-                    break;
-            }
-
-            // Update position display and refresh the map
-            updatePositionDisplay();
-            refreshMinimap();
-            // Optionally, send the new position to the server
-            fetch(`/move?direction=${direction}`, { method: 'POST' });
-
-            // Update button states after moving
-            updateButtonState();
-        }
-
-        function updatePositionDisplay() {
-            document.getElementById('current-position').textContent = `(${currentPosition.x}, ${currentPosition.y})`;
-        }
-
-        function updateMoveQueueDisplay() {
-            const moveList = document.getElementById('move-queue');
-            moveList.innerHTML = moveQueue.map(move => `<li>${move}</li>`).join('');
-        }
-
-        function updateButtonState() {
-            const upButton = document.getElementById('move-up');
-            const downButton = document.getElementById('move-down');
-            const leftButton = document.getElementById('move-left');
-            const rightButton = document.getElementById('move-right');
-
-            // Disable buttons based on current position
-            upButton.disabled = currentPosition.y <= 0;     // Disable if at the top
-            downButton.disabled = currentPosition.y >= 9;   // Disable if at the bottom
-            leftButton.disabled = currentPosition.x <= 0;   // Disable if at the left edge
-            rightButton.disabled = currentPosition.x >= 9;  // Disable if at the right edge
-        }
-
-        function fetchMovementHistory() {
-            if (!currentUser) return;
-            fetch(`/history/${currentUser}`)
-                .then(response => response.json())
-                .then(data => {
-                    document.getElementById('report-output').textContent = JSON.stringify(data);
-                });
-        }
-
-        function fetchIntersectionLog() {
-            if (!currentUser) return;
-            fetch(`/intersections/${currentUser}`)
-                .then(response => response.json())
-                .then(data => {
-                    document.getElementById('report-output').textContent = JSON.stringify(data);
-                });
-        }
-
-        function refreshMinimap() {
-            const gridFrame = document.getElementById('grid-frame');
-            gridFrame.innerHTML = ''; // Clear previous cells
-
-            for (let y = 0; y < 10; y++) {
-                for (let x = 0; x < 10; x++) {
-                    const cellDiv = document.createElement('div');
-                    cellDiv.classList.add('grid-cell');
-
-                    if (x === currentPosition.x && y === currentPosition.y) {
-                        cellDiv.classList.add('user');
-                    } else {
-                        cellDiv.classList.add('obstacle');
-                    }
-
-                    gridFrame.appendChild(cellDiv);
-                }
-            }
-        }
-
-        // Initialize the grid and set default position
-        window.onload = () => {
-            refreshMinimap();
-            updatePositionDisplay();
-            startClock();
-            updateButtonState(); // Check button states on load
-        };
-
-    </script>
-
+    api('/me').then(({ data }) => setUser(data.username || null));
+</script>
 </body>
 </html>

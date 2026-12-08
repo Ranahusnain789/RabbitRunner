@@ -1,145 +1,71 @@
-import json
-import logging
-import random
+"""Accounts for the web app: register, sign in, sign out. Passwords are stored as salted hashes, never as text."""
+import re
 import sqlite3
-import uuid
 
-import pika
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from common import MOVE_REQUESTS, db_path, publish_once
 
 auth_blueprint = Blueprint('auth', __name__)
 
-# Singleton pattern for RabbitMQ connection
-class RabbitMQConnection:
-    _instance = None
+USERNAME = re.compile(r'^[A-Za-z0-9_-]{2,20}$')
 
-    @classmethod
-    def get_instance(cls):
-        if cls._instance is None:
-            cls._instance = cls._create_connection()
-        return cls._instance
 
-    @classmethod
-    def _create_connection(cls):
-        with open('config.json') as f:
-            config = json.load(f)
-        connection = pika.BlockingConnection(
-            pika.URLParameters(config['rabbitmq_address'])
-        )
-        channel = connection.channel()
-        # Ensuring queue is declared durable
-        channel.queue_declare(queue='movement_updates', durable=True)
-        return connection, channel
-
-# Database setup
-def get_db_connection():
-    conn = sqlite3.connect('users.db')
+def get_db():
+    conn = sqlite3.connect(db_path('users.db'))
     conn.row_factory = sqlite3.Row
+    conn.execute('CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, '
+                 'created_at DATETIME DEFAULT CURRENT_TIMESTAMP)')
     return conn
 
-def init_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY,
-            password TEXT NOT NULL,
-            location TEXT,
-            is_admin BOOLEAN NOT NULL CHECK (is_admin IN (0, 1))
-        )
-    ''')
-    conn.commit()
-    conn.close()
 
-init_db()
+def _credentials():
+    data = request.get_json(silent=True) or {}
+    return str(data.get('username', '')).strip(), str(data.get('password', ''))
 
-# Helper functions
-def generate_session_token():
-    return str(uuid.uuid4())
 
-def generate_random_location():
-    with open('config.json') as f:
-        config = json.load(f)
-    map_size = config['map_size']
-    x = random.randint(0, map_size[0] - 1)
-    y = random.randint(0, map_size[1] - 1)
-    return f"{x},{y}"
-
-# Post login to RabbitMQ with message persistence
-def post_login_to_rabbitmq(username, location):
-    connection, channel = RabbitMQConnection.get_instance()
-    message = {
-        'action': 'login',
-        'user': username,
-        'location': location,
-        'turn': 0
-    }
-    channel.basic_publish(
-        exchange='',
-        routing_key='movement_updates',
-        body=json.dumps(message),
-        properties=pika.BasicProperties(delivery_mode=2)  # Ensure message persistence
-    )
-    logging.info(f"Published login message for user {username}")
-
-# Routes
-@auth_blueprint.route('/register', methods=['POST'])
+@auth_blueprint.post('/register')
 def register():
-    data = request.get_json()
-    username = data.get('username')
-    password = data.get('password')
-    if not username or not password:
-        return jsonify({"error": "Username and password are required"}), 400
+    username, password = _credentials()
+    if not USERNAME.match(username):
+        return jsonify({'error': 'Username: 2 to 20 letters, numbers, - or _.'}), 400
+    if len(password) < 8:
+        return jsonify({'error': 'Password: at least 8 characters.'}), 400
+    db = get_db()
+    try:
+        db.execute('INSERT INTO users (username, password_hash) VALUES (?, ?)', (username, generate_password_hash(password)))
+        db.commit()
+    except sqlite3.IntegrityError:
+        return jsonify({'error': 'That username is taken.'}), 409
+    finally:
+        db.close()
+    return jsonify({'message': 'Registered. You can sign in now.'}), 201
 
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute('SELECT * FROM users WHERE username = ?', (username,))
-    if cursor.fetchone():
-        conn.close()
-        return jsonify({"error": "User already exists"}), 409
 
-    location = generate_random_location()
-    cursor.execute(
-        'INSERT INTO users (username, password, location, is_admin) '
-        'VALUES (?, ?, ?, ?)',
-        (username, password, location, False)
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({
-        "message": "User registered successfully",
-        "location": location
-    }), 201
-
-@auth_blueprint.route('/login', methods=['POST'])
+@auth_blueprint.post('/login')
 def login():
-    data = request.get_json()
-    username = data.get('username')
-    password = data.get('password')
-    if not username or not password:
-        return jsonify({"error": "Username and password are required"}), 400
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        'SELECT * FROM users WHERE username = ? AND password = ?',
-        (username, password)
-    )
-    user = cursor.fetchone()
-    conn.close()
-    if not user:
-        return jsonify({"error": "Invalid username or password"}), 401
-
+    username, password = _credentials()
+    db = get_db()
+    try:
+        row = db.execute('SELECT password_hash FROM users WHERE username = ?', (username,)).fetchone()
+    finally:
+        db.close()
+    if not row or not check_password_hash(row['password_hash'], password):
+        return jsonify({'error': 'Wrong username or password.'}), 401
+    session.clear()
     session['username'] = username
-    location = user['location']
-    post_login_to_rabbitmq(username, location)
-    return jsonify({
-        "message": "Login successful",
-        "session_token": generate_session_token(),
-        "location": location
-    }), 200
+    # The movement service places the player (their last spot, or a random free cell the first time).
+    publish_once(current_app.config['RR'], MOVE_REQUESTS, {'user': username, 'action': 'join'})
+    return jsonify({'message': 'Signed in.', 'username': username})
 
-@auth_blueprint.route('/logout', methods=['POST'])
+
+@auth_blueprint.post('/logout')
 def logout():
-    session.pop('username', None)
-    return jsonify({"message": "Logout successful"}), 200
+    session.clear()
+    return jsonify({'message': 'Signed out.'})
+
+
+@auth_blueprint.get('/me')
+def me():
+    return jsonify({'username': session.get('username')})

@@ -1,172 +1,91 @@
-import json
+"""Web app (gateway): the page, sign-in, move requests and reports, plus live updates to the browser.
+
+It listens to rr.turns, rr.boards and rr.intersections and pushes them to every open page over Socket.IO.
+Run everything with `python launcher.py` (or `docker compose up`); this file alone is only the web part.
+"""
 import logging
-import threading
 import os
+import secrets
+import threading
 import time
-import subprocess
-import pika
+
 import pika.exceptions
-from flask import Flask, render_template
+from flask import Flask, jsonify, render_template, request, session
 from flask_socketio import SocketIO
 
+import game
 from auth import auth_blueprint
+from common import BOARDS, INTERSECTIONS, MOVE_REQUESTS, TURNS, connect, load_config, publish_once, setup_logging, subscribe
 from report_service import report_blueprint
 
-# Initialize Flask and SocketIO
-app = Flask(__name__)
-app.secret_key = 'your_secret_key'
-socketio = SocketIO(app)
-
-# Register blueprints
-app.register_blueprint(auth_blueprint)
-app.register_blueprint(report_blueprint, url_prefix='/report')
-
-
-# Load configuration from config.json
-def load_config():
-    with open('config.json') as f:
-        return json.load(f)
-
-
 config = load_config()
-rabbitmq_address = config['rabbitmq_address']
+
+app = Flask(__name__)
+app.config['RR'] = config
+secret = os.environ.get('SECRET_KEY')
+if not secret:
+    secret = secrets.token_hex(32)
+    logging.warning('SECRET_KEY is not set: using a random one, so sign-ins end when the app restarts.')
+app.secret_key = secret
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
+app.register_blueprint(auth_blueprint)
+app.register_blueprint(report_blueprint)
+
+socketio = SocketIO(app, async_mode='threading')
+
+# The latest board and turn, so a page that opens now gets them straight away.
+latest = {'turn': 0, 'board': game.board(config['map_layout'], {})}
 
 
-# Setup RabbitMQ and declare necessary queues
-def setup_rabbitmq():
-    connection = pika.BlockingConnection(pika.URLParameters(rabbitmq_address))
-    channel = connection.channel()
-
-    # Declare all relevant queues with durable=True to ensure messages persist
-    channel.queue_declare(queue='movement_updates', durable=True)
-    channel.queue_declare(queue='turn_updates', durable=True)
-    channel.queue_declare(queue='map_layout', durable=True)
-    channel.queue_declare(queue='position', durable=True)
-
-    return connection, channel
-
-
-# Listen to movement_updates queue
-def listen_to_movement_updates():
-    connection, channel = setup_rabbitmq()
-    for method_frame, _, body in channel.consume(queue='movement_updates',
-                                                 auto_ack=False):
-        if body:  # Check if message body is non-empty
-            try:
-                message = json.loads(body)
-                socketio.emit('movement_update', message)
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-            except json.JSONDecodeError:
-                logging.error(
-                    "Failed to decode JSON from movement_updates queue. "
-                    "Message skipped.")
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-        else:
-            logging.warning(
-                "Received empty message in movement_updates queue.")
-            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-
-
-# Listen to turn_updates queue
-def listen_to_turn_updates():
-    connection, channel = setup_rabbitmq()
-    for method_frame, _, body in channel.consume(queue='turn_updates',
-                                                 auto_ack=False):
-        if body:
-            try:
-                message = json.loads(body)
-                socketio.emit('turn_update', {'turn': message.get('turn', 0)})
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-            except json.JSONDecodeError:
-                logging.error(
-                    "Failed to decode JSON from movement_updates queue. "
-                    "Message skipped.")
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-        else:
-            logging.warning("Received empty message in turn_updates queue.")
-            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-
-
-# Listen to map_layout queue
-def listen_to_map_layout():
-    connection, channel = setup_rabbitmq()
-    for method_frame, _, body in channel.consume(queue='map_layout',
-                                                 auto_ack=False):
-        if body:
-            try:
-                message = json.loads(body)
-                socketio.emit('map_update', message)
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-            except json.JSONDecodeError:
-                logging.error(
-                    "Failed to decode JSON from movement_updates queue. "
-                    "Message skipped.")
-                channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-        else:
-            logging.warning("Received empty message in map_layout queue.")
-            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-
-
-# Background tasks to start RabbitMQ listeners
-def start_rabbitmq_listeners():
-    threading.Thread(target=listen_to_movement_updates, daemon=True).start()
-    threading.Thread(target=listen_to_turn_updates, daemon=True).start()
-    threading.Thread(target=listen_to_map_layout, daemon=True).start()
-
-
-def run_launcher():
-    try:
-        # Start the launcher script and capture output
-        process = subprocess.Popen(['python', 'launcher.py'],
-                                   stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE)
-
-        # Optionally, read the output in a separate thread to avoid blocking
-        def read_output(proc):
-            if proc.stdout is not None:
-                for line in iter(proc.stdout.readline, b''):
-                    logging.info(line.decode().strip())
-            proc.stdout.close()
-
-        # Start the output reading in a separate thread
-        output_thread = threading.Thread(target=read_output, args=(process, ))
-        output_thread.daemon = True
-        output_thread.start()
-
-        # Wait for the process to complete if needed
-        return_code = process.wait(
-        )  # This will block until the process completes
-        if return_code == 0:
-            logging.info("Launcher started successfully.")
-        else:
-            logging.error(f"Launcher exited with return code {return_code}.")
-    except Exception as e:
-        logging.error(f"Error starting launcher: {e}")
-
-
-def main():
-    # Start the launcher in a separate thread
-    launcher_thread = threading.Thread(target=run_launcher)
-    launcher_thread.daemon = True  # Ensures the thread will exit when the main program does
-    launcher_thread.start()
-
-    # Start the socket.io app
-    socketio.run(app,
-                 debug=True,
-                 host='0.0.0.0',
-                 port=8080,
-                 use_reloader=False,
-                 log_output=True)
-
-
-# Flask route for the main page
-@app.route('/')
+@app.get('/')
 def home():
     return render_template('index.html')
 
 
-if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO)
+@app.post('/move')
+def move():
+    user = session.get('username')
+    if not user:
+        return jsonify({'error': 'Sign in first.'}), 401
+    direction = str((request.get_json(silent=True) or {}).get('direction') or request.args.get('direction', '')).upper()
+    if direction not in game.DIRECTIONS:
+        return jsonify({'error': 'Direction must be N, S, E or W.'}), 400
+    publish_once(config, MOVE_REQUESTS, {'user': user, 'action': 'move', 'direction': direction})
+    return jsonify({'queued': direction}), 202
 
-    start_rabbitmq_listeners()
-    main()
+
+@socketio.on('connect')
+def on_connect():
+    socketio.emit('turn_update', {'turn': latest['turn']}, to=request.sid)
+    socketio.emit('board_update', latest, to=request.sid)
+
+
+def listen():
+    """Forward events from RabbitMQ to the browsers; reconnect if RabbitMQ goes away."""
+    def on_turn(msg, _ch):
+        latest['turn'] = msg['turn']
+        socketio.emit('turn_update', {'turn': msg['turn']})
+
+    def on_board(msg, _ch):
+        latest['board'] = msg['board']
+        socketio.emit('board_update', {'turn': msg['turn'], 'board': msg['board']})
+
+    def on_intersection(msg, _ch):
+        socketio.emit('intersection', msg)
+
+    while True:
+        try:
+            connection, channel = connect(config)
+            # Temporary queues: the browser only needs what happens from now on.
+            subscribe(channel, 'web', {TURNS: on_turn, BOARDS: on_board, INTERSECTIONS: on_intersection}, durable=False)
+            channel.start_consuming()
+        except (pika.exceptions.AMQPError, OSError) as e:
+            logging.warning('Live updates lost RabbitMQ (%s); reconnecting in 3 seconds.', e)
+            time.sleep(3)
+
+
+if __name__ == '__main__':
+    setup_logging('web')
+    threading.Thread(target=listen, daemon=True).start()
+    socketio.run(app, host=os.environ.get('HOST', '127.0.0.1'), port=int(os.environ.get('PORT', 8080)),
+                 debug=os.environ.get('FLASK_DEBUG') == '1', use_reloader=False, allow_unsafe_werkzeug=True)

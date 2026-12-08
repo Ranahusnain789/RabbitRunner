@@ -1,71 +1,52 @@
-import os
-import subprocess
-import time
+"""Starts every service and the web app, restarts any that stops, and stops them all on Ctrl+C.
+
+Each service writes its log straight to this terminal (nothing is captured, so no service can block on a full pipe).
+"""
 import signal
+import subprocess
+import sys
+import time
+
+SERVICES = {
+    'turn-clock': 'global_turn_clock.py',
+    'movement': 'movement_service.py',
+    'intersections': 'intersections_service.py',
+    'mapbuilder': 'mapbuilder.py',
+    'report': 'report_service.py',
+    'web': 'main.py',
+}
 
 
-def start_microservice(name, service_path):
-    print(f"Starting {name} microservice...")
-    process = subprocess.Popen(['python', service_path],
-                               stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE)
-    print(f"{name} microservice started with PID {process.pid}")
-    return process
+def start(name):
+    print(f'Starting {name}...', flush=True)
+    return subprocess.Popen([sys.executable, SERVICES[name]])
 
 
-def launch_microservices():
-    # List all microservices to start
-    microservices = {
-        "GlobalTurnClock": "global_turn_clock.py",
-        "IntersectionsService": "intersections_service.py",
-        "MapBuilderService": "mapbuilder.py",
-        "ReportService": "report_service.py",
-        "MovementService": "movement_service.py"
-    }
-
-    processes = {}
-
-    # Start each service and store the process in a dictionary
-    for name, path in microservices.items():
-        if os.path.isfile(path):
-            processes[name] = start_microservice(name, path)
-        else:
-            print(
-                f"Error: {path} does not exist. {name} microservice not started."
-            )
-
+def main():
+    processes = {name: start(name) for name in SERVICES}
     try:
-        # Monitor each process and log output; restart if it exits
         while True:
-            for name, process in list(processes.items()):
-                # Check process status
-                retcode = process.poll()
-                if retcode is not None:  # Process has stopped
-                    print(
-                        f"{name} microservice stopped with return code {retcode}. "
-                        f"Restarting...")
-
-                    # Capture and print stdout and stderr for troubleshooting
-                    stdout, stderr = process.communicate()
-                    if stdout:
-                        print(f"{name} stdout:\n{stdout.decode()}")
-                    if stderr:
-                        print(f"{name} stderr:\n{stderr.decode()}")
-
-                    # Restart the process
-                    processes[name] = start_microservice(
-                        name, microservices[name])
-
-            # Wait before the next check
-            time.sleep(5)
+            time.sleep(2)
+            for name, proc in list(processes.items()):
+                code = proc.poll()
+                if code is not None:
+                    print(f'{name} stopped (exit code {code}); restarting in 3 seconds.', flush=True)
+                    time.sleep(3)
+                    processes[name] = start(name)
     except KeyboardInterrupt:
-        print("Shutting down all microservices...")
-        for name, process in processes.items():
-            process.send_signal(
-                signal.SIGINT)  # Use SIGINT for graceful shutdown
-            process.wait()
-        print("All microservices have been stopped.")
+        print('Stopping all services...', flush=True)
+        for proc in processes.values():
+            if proc.poll() is None:
+                # Windows has no SIGINT for a single child process; terminate() is the clean equivalent there.
+                proc.terminate() if sys.platform == 'win32' else proc.send_signal(signal.SIGINT)
+        deadline = time.time() + 10
+        for proc in processes.values():
+            try:
+                proc.wait(timeout=max(0.1, deadline - time.time()))
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        print('All services stopped.')
 
 
-if __name__ == "__main__":
-    launch_microservices()
+if __name__ == '__main__':
+    main()
